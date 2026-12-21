@@ -3,7 +3,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 where node >nul 2>nul
 if errorlevel 1 (
-  echo Node.js が見つかりません。https://nodejs.org/ja から「LTS」版をインストールしてから、もう一度ダブルクリックしてください。
+  echo Node.js が見つかりません。https://nodejs.org/ja の「Node.js®を入手」からインストールしてから、もう一度ダブルクリックしてください。
   pause
   exit /b 1
 )

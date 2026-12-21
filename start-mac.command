@@ -1,7 +1,7 @@
 #!/bin/bash
 cd "$(dirname "$0")"
 if ! command -v node >/dev/null 2>&1; then
-  echo "Node.js が見つかりません。https://nodejs.org/ja から「LTS」版をインストールしてから、もう一度ダブルクリックしてください。"
+  echo "Node.js が見つかりません。https://nodejs.org/ja の「Node.js®を入手」からインストールしてから、もう一度ダブルクリックしてください。"
   read -r -p "Enterキーで閉じます"; exit 1
 fi
 if [ ! -d node_modules ]; then
