@@ -1,0 +1,14 @@
+{
+  "name": "houmon-shift",
+  "version": "1.0.0",
+  "description": "訪問看護・訪問リハビリ向けシフト作成・調整アプリ",
+  "private": true,
+  "scripts": {
+    "start": "node server/server.js",
+    "postinstall": "node -e \"require('fs').copyFileSync('node_modules/exceljs/dist/exceljs.min.js','public/vendor/exceljs.min.js')\"",
+    "test": "node --test test/*.test.*"
+  },
+  "engines": { "node": ">=22.5" },
+  "dependencies": { "exceljs": "^4.4.0" },
+  "license": "UNLICENSED"
+}
