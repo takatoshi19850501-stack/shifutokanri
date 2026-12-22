@@ -67,6 +67,8 @@ label.field input:not([type=checkbox]):not([type=radio]), label.field select, la
 #savestate.saved, #savestate.idle { background: var(--ok-soft); color: var(--ok); }
 #savestate.saving { background: var(--accent-soft); color: var(--accent); }
 #savestate.error, #savestate.offline { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+#savestate.pending { background: var(--warn-soft, #fff3d6); color: var(--warn, #8a5a00); font-weight: 600; }
+#savestate.conflict { background: var(--danger-soft); color: var(--danger); font-weight: 700; text-decoration: underline; }
 #nav { background: #fff; border-right: 1px solid var(--line); overflow-y: auto; padding: 8px; }
 #nav a { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius); color: var(--ink); text-decoration: none; margin-bottom: 2px; }
 #nav a.on { background: var(--accent-soft); color: var(--accent); font-weight: 700; }

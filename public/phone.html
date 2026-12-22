@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>スマホの準備｜訪問シフト調整</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif; background: #f3f5f8; color: #1b2430; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px 16px 48px; }
+  h1 { font-size: 22px; margin: 8px 0 4px; }
+  h2 { font-size: 18px; margin: 0 0 8px; }
+  .lead { margin: 0 0 16px; color: #45505e; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin: 12px 0; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .tabs { display: flex; gap: 8px; margin: 0 0 12px; }
+  .tabs button { flex: 1; min-height: 44px; border: 1px solid #c6ced8; background: #fff; border-radius: 8px; font: inherit; }
+  .tabs button.on { background: #1f6feb; color: #fff; border-color: #1f6feb; }
+  ol { padding-left: 1.4em; margin: 0; }
+  li { margin: 0 0 10px; }
+  b { color: #0b3d91; }
+  .btn { display: block; width: 100%; min-height: 48px; padding: 12px; margin: 12px 0 4px; border: 0; border-radius: 10px; background: #1f6feb; color: #fff; font: inherit; font-weight: 600; text-align: center; text-decoration: none; }
+  .btn.sub { background: #e8eef7; color: #0b3d91; }
+  .note { font-size: 14px; color: #5b6573; }
+  .ok { background: #e6f6ea; border: 1px solid #9ad1a8; border-radius: 10px; padding: 12px; }
+  .warn { background: #fff6e0; border: 1px solid #f0cf7a; border-radius: 10px; padding: 12px; }
+  code { font-size: 13px; word-break: break-all; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>スマホの準備</h1>
+  <p class="lead">外出先など電波がないところでもアプリを使えるように、このスマホを準備します。<b>最初の1回だけ</b>、5分ほどかかります。親機（アプリを動かしているPC）と同じWi-Fiにつないだ状態で行ってください。</p>
+
+  <div id="done" class="card ok" hidden>
+    <h2>このスマホは準備できています</h2>
+    <p style="margin:0">下の「アプリを開く」から使えます。</p>
+  </div>
+
+  <div id="nohttps" class="card warn" hidden>
+    この親機では、スマホ用の HTTPS が使えない設定になっています。親機の管理者に確認してください。
+  </div>
+
+  <section class="card" id="step1">
+    <h2>手順1　証明書を入れる</h2>
+    <p class="note" style="margin-top:0">証明書は「このスマホと親機の間の通信が本物で、暗号化されている」と確かめるためのものです。この親機の中で作られたもので、お金はかかりません。</p>
+    <div class="tabs" role="tablist">
+      <button type="button" data-os="ios" role="tab">iPhone</button>
+      <button type="button" data-os="android" role="tab">Android</button>
+    </div>
+
+    <div data-for="ios">
+      <ol>
+        <li>このページを <b>Safari</b> で開いていることを確認し、下の「証明書をダウンロード」を押します。「構成プロファイルをダウンロードしようとしています」と出たら <b>「許可」</b>、続けて <b>「閉じる」</b> を押します。</li>
+        <li>ホーム画面の <b>「設定」</b> アプリを開き、上の方にある <b>「プロファイルがダウンロードされました」</b> を押します（見つからないときは「一般」→「VPNとデバイス管理」）。</li>
+        <li><b>「Houmon Shift Local CA」</b> を選び、右上の <b>「インストール」</b> → パスコード入力 → <b>「インストール」</b>（2回）→ <b>「完了」</b> を押します。</li>
+        <li>「設定」→ <b>「一般」</b> → <b>「情報」</b> → いちばん下の <b>「証明書信頼設定」</b> を開き、<b>「Houmon Shift Local CA」</b> をオンにして <b>「続ける」</b> を押します。</li>
+      </ol>
+    </div>
+
+    <div data-for="android">
+      <ol>
+        <li>下の「証明書をダウンロード」を押します。ファイル（houmon-shift-ca.crt）が保存されます。</li>
+        <li><b>「設定」</b> アプリの上にある検索で <b>「証明書」</b> と入れ、<b>「CA 証明書」</b>（「証明書のインストール」の中にある場合もあります）を開きます。<br><span class="note">機種によっては「セキュリティとプライバシー」→「その他のセキュリティ設定」→「暗号化と認証情報」→「証明書のインストール」→「CA 証明書」の順です。</span></li>
+        <li>警告が出たら <b>「インストールする」</b> を押し、画面ロックの確認をしてから、保存した <b>houmon-shift-ca.crt</b> を選びます。</li>
+        <li>画面ロック（PIN など）が設定されていないとインストールできません。その場合は先に設定してください。</li>
+      </ol>
+    </div>
+
+    <a class="btn" href="/ca.crt" id="dl">証明書をダウンロード</a>
+    <p class="note" id="fp"></p>
+  </section>
+
+  <section class="card" id="step2">
+    <h2>手順2　アプリを開いて、オフライン利用をオンにする</h2>
+    <ol>
+      <li>下の <b>「アプリを開く」</b> を押します。「接続はプライベートではありません」などの警告が出る場合は、手順1が終わっていません。</li>
+      <li>いつものIDとパスワードでログインします。</li>
+      <li>画面左上の <b>☰（メニュー）</b> → <b>「この端末でオフラインでも使う」</b> を押し、パスワードを入れてオンにします。</li>
+      <li>そのまま <b>ホーム画面に追加</b> します（iPhone：共有ボタン →「ホーム画面に追加」、Android：⋮ →「ホーム画面に追加」）。<b>次からはそのアイコンから開いてください。</b></li>
+    </ol>
+    <a class="btn" id="open" href="#">アプリを開く</a>
+    <p class="note" id="openurl"></p>
+  </section>
+
+  <section class="card">
+    <h2>外出先での使い方</h2>
+    <ol>
+      <li>ホーム画面のアイコンから開きます。電波がなくても、最後にWi-Fiでつないだときのシフトが見られます。</li>
+      <li>メモの貼り付けやシフトの調整をすると、画面上部に <b>「未送信 ○件」</b> と出ます。この時点ではまだ親機には届いていません。</li>
+      <li>親機と同じWi-Fiに戻ってアプリを開くと、自動で送られます。ログインが切れているときは、ログインすると送られます。</li>
+      <li>外出中に親機側で同じ予定が変更されていた場合は、上書きせずに「どちらを残すか」を聞く画面が出ます。</li>
+    </ol>
+    <p class="note">スマホには利用者の情報が保存されます。<b>スマホの画面ロック（パスコード）を必ず設定してください。</b></p>
+  </section>
+</main>
+<script src="js/phone.js"></script>
+</body>
+</html>

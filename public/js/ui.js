@@ -11,6 +11,8 @@ export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 // ---------- トースト ----------
 export function toast(msg, { error = false, action, ms = 3500 } = {}) {
+  // オフライン中に「保存しました」等と出して保存済みと誤解させないよう、未送信であることを添える
+  if (!error && S.store?.outbox?.size && /保存|登録|反映|移動|変更|削除|追加|コピー|休止|再開|確定|戻し|やり直/.test(msg) && !/未送信|端末|親機/.test(msg)) msg += '（この端末に保存・未送信）';
   const el = h(`<div class="toast ${error ? 'err' : ''}" role="status"><span>${esc(msg)}</span></div>`);
   if (action) { const b = h(`<button>${esc(action.label)}</button>`); b.onclick = () => { action.fn(); el.remove(); }; el.appendChild(b); }
   $('#toasts').appendChild(el);

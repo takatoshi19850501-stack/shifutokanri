@@ -1,6 +1,8 @@
 // アプリ起動・ログイン・画面枠・ルーティング
 import { esc, today, debounce } from './util.js';
 import { Store, ServerBackend, LocalBackend, AuthError } from './store.js';
+import * as offline from './offline.js';
+import { fmtDateTime } from './util.js';
 import { defaultSettings, buildReminders, makeCtx } from './logic.js';
 import { S, h, $, $$, toast, showError, openDialog, confirmDialog } from './ui.js';
 import { seedDemo } from './demo.js';
@@ -24,18 +26,28 @@ let current = null; // { name, ctl }
 let backend;
 
 async function boot() {
-  if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === 'localhost') {
-    navigator.serviceWorker?.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
   }
   backend = new ServerBackend();
   let st = null;
   const forceDemo = new URLSearchParams(location.search).has('demo');
   if (!forceDemo) { try { st = await backend.status(); } catch { st = null; } }
+  if (!forceDemo && !st?.server) {
+    // 親機に届かない：この端末に保存したデータがあれば、それで開く
+    const cfg = offline.config();
+    if (cfg && offline.supported()) {
+      const snap = await offline.loadSnapshot().catch(() => null);
+      if (snap) return showOfflineUnlock(cfg, snap);
+    }
+    if (offline.serverSeen()) return showNoServer();
+  }
   if (!st || !st.server) {
     backend = new LocalBackend();
     S.demo = true;
     return start((await backend.me()).user);
   }
+  offline.markServerSeen();
   if (st.needsSetup) return showSetup();
   try { const me = await backend.me(); return start(me.user, me.idleMinutes); } catch (e) { if (e instanceof AuthError) return showLogin(); throw e; }
 }
@@ -52,13 +64,69 @@ function showLogin(msg) {
     <div class="small muted">利用者の個人情報を扱います。共用端末では使用後に必ずログアウトしてください。</div></div></div>`);
   $('#boot').appendChild(el);
   const go = async () => {
-    try { const r = await backend.login($('[name=u]', el).value, $('[name=p]', el).value); $('#boot').innerHTML = ''; start(r.user); }
-    catch (e) { showError(e); }
+    try {
+      const pw = $('[name=p]', el).value;
+      const r = await backend.login($('[name=u]', el).value, pw);
+      if (!(await checkOfflineOwner(r.user, pw))) return;
+      $('#boot').innerHTML = ''; start(r.user);
+    } catch (e) { showError(e); }
   };
   $('button', el).onclick = go;
   $('[name=p]', el).onkeydown = (e) => { if (e.key === 'Enter') go(); };
   $('[name=u]', el).focus();
 }
+// この端末のオフライン用データが別の人のものなら、送信前の変更を守る
+async function checkOfflineOwner(user, password) {
+  const cfg = offline.config();
+  if (!cfg) return true;
+  if (cfg.username === user.username) { await offline.refreshSecret(user, password).catch(() => {}); return true; }
+  const q = await offline.loadQueue().catch(() => null);
+  if (q && ((q.outbox || []).length || (q.conflicts || []).length)) {
+    await backend.logout();
+    showLogin(`この端末には ${cfg.name || cfg.username} さんの未送信の変更が残っています。先に ${cfg.name || cfg.username} さんでログインして送信してください。`);
+    return false;
+  }
+  await offline.disable(); // 前の人のデータはこの端末から消す
+  return true;
+}
+function showNoServer() {
+  $('#boot').innerHTML = '';
+  const el = h(`<div class="login"><div class="card stack">
+    <h2>親機に接続できません</h2>
+    <p class="small" style="margin:0">アプリを動かしているPC（親機）に届きませんでした。</p>
+    <ul class="small" style="margin:0;padding-left:1.2em"><li>親機と同じWi-Fiにつながっていますか（モバイルデータでは届きません）</li><li>親機の電源が入っていて、黒い画面が開いていますか</li></ul>
+    <p class="small muted" style="margin:0">外出先でも使いたい場合は、親機と同じWi-Fiにいるときに、メニューの「この端末でオフラインでも使う」をオンにしてください。</p>
+    <button class="btn primary" style="width:100%">もう一度つなぐ</button></div></div>`);
+  $('#boot').appendChild(el);
+  $('button', el).onclick = () => location.reload();
+}
+function showOfflineUnlock(cfg, snap) {
+  $('#boot').innerHTML = '';
+  const el = h(`<div class="login"><div class="card stack">
+    <h2>オフラインで開く</h2>
+    <div class="warnbox small">親機に接続できないため、この端末に保存したデータ（${esc(fmtDateTime(snap.savedAt))} 時点）で開きます。変更は「未送信」としてこの端末に保存し、親機につながったときに送ります。</div>
+    <div class="small">ユーザー：<b>${esc(cfg.name || cfg.username)}</b></div>
+    <label class="field"><span>パスワード</span><input type="password" name="p" autocomplete="current-password"></label>
+    <button class="btn primary go" style="width:100%">開く</button>
+    <button class="btn retry" style="width:100%">親機にもう一度つなぐ</button></div></div>`);
+  $('#boot').appendChild(el);
+  let tries = 0;
+  const go = async () => {
+    const ok = await offline.verify($('[name=p]', el).value).catch(() => false);
+    if (!ok) {
+      tries++;
+      if (tries >= 5) { $('.go', el).disabled = true; setTimeout(() => { $('.go', el).disabled = false; tries = 0; }, 60000); }
+      return toast('パスワードが違います', { error: true });
+    }
+    $('#boot').innerHTML = '';
+    start({ username: cfg.username, name: cfg.name, role: cfg.role }, 0, { offline: true, snap });
+  };
+  $('.go', el).onclick = go;
+  $('[name=p]', el).onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  $('.retry', el).onclick = () => location.reload();
+  $('[name=p]', el).focus();
+}
+
 function showSetup() {
   $('#boot').innerHTML = '';
   const el = h(`<div class="login"><div class="card stack">
@@ -75,27 +143,47 @@ function showSetup() {
   };
 }
 
-async function start(user, idleMinutes) {
+let started = false;
+async function start(user, idleMinutes, opts = {}) {
+  if (started) { location.reload(); return; } // 画面を作り直すときは読み込み直す（タイマー等の重複を防ぐ）
+  started = true;
   $('#boot').innerHTML = '<div class="empty">データを読み込み中…</div>';
   const store = new Store(backend);
   S.store = store; S.user = user;
-  try { await store.sync(); } catch (e) { if (e instanceof AuthError) return showLogin(e.message); throw e; }
+  if (!S.demo && offline.supported() && offline.enabledFor(user.username)) {
+    attachOffline(store);
+    if (opts.offline) { store.applyRecords(opts.snap.records || []); store.seq = opts.snap.seq || 0; }
+    store.loadQueue(await offline.loadQueue().catch(() => null));
+  }
+  if (opts.offline) {
+    store.offlineMode = true;
+    if (store.outbox.size || store.conflicts.length) store.setPendingStatus();
+    else store.setStatus('offline', '親機に接続できません。この端末に保存したデータを表示しています。変更は未送信として保存します。');
+  } else {
+    try { await store.sync(); } catch (e) { if (e instanceof AuthError) { started = false; return showLogin(e.message); } throw e; }
+  }
   if (S.demo && !store.all('staff').length) { await seedDemo(store); }
-  if (!store.get('settings', 'main') && user.role !== 'viewer') {
+  if (!opts.offline && !store.get('settings', 'main') && user.role !== 'viewer') {
     await store.commit([{ c: 'settings', id: 'main', data: defaultSettings() }], { label: '初期設定', undoable: false });
   }
   $('#boot').remove();
-  if (user.role !== 'viewer') autoStatus(store).catch(() => {});
+  if (user.role !== 'viewer' && !opts.offline) autoStatus(store).catch(() => {});
   buildShell();
   store.on((kind) => {
     if (kind === 'status') renderSaveState();
     if (kind === 'data') { refreshView(); renderCounts(); }
+    if (kind === 'conflicts') showConflicts();
   });
+  if (store.conflicts.length) showConflicts();
   // 他端末の変更をリアルタイム受信（SSE）＋定期同期
   backend.listen((seq) => { if (seq > store.seq) store.sync().catch(handleAuth); });
-  setInterval(() => store.sync().catch(handleAuth), 30000);
-  window.addEventListener('online', () => store.sync().catch(handleAuth));
-  window.addEventListener('offline', () => store.setStatus('offline', 'オフラインです。変更は保存できません。'));
+  setInterval(() => { if (store.offlineMode) tryReconnect(); else store.sync().catch(handleAuth); }, store.offlineCapable ? 15000 : 30000);
+  window.addEventListener('online', () => (store.offlineMode ? tryReconnect() : store.sync().catch(handleAuth)));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && store.offlineMode) tryReconnect(); });
+  window.addEventListener('offline', () => {
+    if (store.offlineCapable) { store.offlineMode = true; if (store.outbox.size) store.setPendingStatus(); else store.setStatus('offline', '電波がありません。変更は未送信としてこの端末に保存します。'); }
+    else store.setStatus('offline', 'オフラインです。変更は保存できません。');
+  });
   if (!S.demo) setupIdleLogout(idleMinutes || 30);
   window.addEventListener('hashchange', route);
   setupShortcuts();
@@ -120,7 +208,108 @@ async function autoStatus(store) {
   }
   if (ops.length) await store.commit(ops, { label: '利用状況の自動更新', undoable: false });
 }
-function handleAuth(e) { if (e instanceof AuthError) showLogin('一定時間操作がなかったため、自動的にログアウトしました。'); }
+function handleAuth(e) {
+  if (!(e instanceof AuthError)) return;
+  const n = S.store?.outbox?.size || 0;
+  showLogin(n ? `ログインの有効期限が切れました。ログインすると、未送信の変更 ${n} 件を親機に送ります。` : '一定時間操作がなかったため、自動的にログアウトしました。');
+}
+
+// ---------- オフライン利用 ----------
+let snapTimer = null;
+function attachOffline(store) {
+  store.offlineCapable = true;
+  store.persist = async () => {
+    await offline.saveQueue(store);
+    clearTimeout(snapTimer);
+    snapTimer = setTimeout(() => offline.saveSnapshot(store).catch((e) => console.error('snapshot', e)), 1500);
+  };
+}
+let reconnecting = false;
+async function tryReconnect() {
+  if (reconnecting) return;
+  reconnecting = true;
+  try {
+    try { await backend.status(); } catch { return; } // まだ届かない
+    try { await backend.me(); } catch (e) { if (e instanceof AuthError) return handleAuth(e); return; }
+    S.store.offlineMode = false;
+    await S.store.sync().catch(handleAuth);
+  } finally { reconnecting = false; }
+}
+function describeRecord(c, d) {
+  if (!d) return '（削除）';
+  const st = S.store;
+  if (c === 'visits') {
+    const cl = st.get('clients', d.clientId); const sf = st.get('staff', d.staffId);
+    return `${cl?.name || ''} ${d.date || '日付未定'} ${d.start || '時間未定'}（${d.duration || ''}分） 担当：${sf?.name || '未定'}${d.status && d.status !== 'scheduled' ? ' ［' + ({ paused: '休止', cancelled: '中止', pending: '未調整' }[d.status] || d.status) + '］' : ''}`;
+  }
+  if (c === 'memos') return `${st.get('clients', d.clientId)?.name || ''} ${String(d.text || '').slice(0, 60)}`;
+  if (c === 'events') return `${st.get('clients', d.clientId)?.name || ''} ${d.type || ''} ${d.start || ''}${d.end ? '〜' + d.end : ''}`;
+  return d.name || d.officeName || d.id || '';
+}
+const COLL_LABEL = { clients: '利用者', staff: 'スタッフ', rules: '基本シフト', visits: '訪問', events: 'イベント', memos: 'メモ', days: '日の状態', settings: '設定' };
+function showConflicts() {
+  const st = S.store;
+  if (!st.conflicts.length || document.querySelector('.conflict-dialog')) return;
+  const body = h(`<div class="stack conflict-dialog"></div>`);
+  const draw = () => {
+    if (!st.conflicts.length) { d.close(); toast('確認が終わりました'); return; }
+    body.innerHTML = `<p class="small" style="margin:0">外出中にこの端末で変更した内容が、そのあいだに親機側でも変更されていました。<b>どちらを残すか</b>選んでください（選ぶまで親機の内容のままです）。</p>` +
+      st.conflicts.map((c, i) => `<div class="card stack" data-i="${i}">
+        <div><b>${esc(COLL_LABEL[c.entry.collection] || c.entry.collection)}</b> <span class="small muted">${esc(c.entry.label || '')}</span></div>
+        <div class="small"><span class="badge warn">外出中のあなたの変更</span> ${esc(describeRecord(c.entry.collection, c.entry.data))}<div class="muted">${esc(fmtDateTime(c.entry.at))}</div></div>
+        <div class="small"><span class="badge info">親機の今の内容</span> ${esc(describeRecord(c.entry.collection, c.current))}<div class="muted">${esc([c.by, c.at && fmtDateTime(c.at)].filter(Boolean).join('・'))}</div></div>
+        <div class="row"><button class="btn sm primary mine">自分の変更にする</button><button class="btn sm theirs">親機の内容を残す</button></div></div>`).join('');
+  };
+  const d = openDialog({ title: `確認が必要な変更（${st.conflicts.length}件）`, body });
+  draw();
+  body.addEventListener('click', async (e) => {
+    const card = e.target.closest('[data-i]'); if (!card) return;
+    const i = Number(card.dataset.i);
+    const choice = e.target.closest('.mine') ? 'mine' : e.target.closest('.theirs') ? 'theirs' : null;
+    if (!choice) return;
+    e.target.disabled = true;
+    try { await st.resolveConflict(i, choice); draw(); } catch (err) { e.target.disabled = false; showError(err); }
+  });
+}
+function showQueue() {
+  const st = S.store;
+  const items = [...st.outbox.values()];
+  const body = h(`<div class="stack"><p class="small" style="margin:0">次の変更は、<b>この端末にだけ保存されていて、まだ親機に届いていません。</b>親機と同じWi-Fiでアプリを開くと自動で送ります。</p>
+    <div class="list">${items.map((e) => `<div class="item"><span class="badge warn">${esc(COLL_LABEL[e.collection] || e.collection)}</span><span class="grow small">${esc(e.label || '')}<div class="muted">${esc(describeRecord(e.collection, e.data))}</div></span></div>`).join('') || '<div class="empty">未送信の変更はありません</div>'}</div>
+    <button class="btn primary send">今すぐ送る</button></div>`);
+  const d = openDialog({ title: `未送信の変更（${items.length}件）`, body });
+  $('.send', body).onclick = async () => {
+    d.close();
+    S.store.offlineMode = true;
+    await tryReconnect();
+    if (S.store.offlineMode) toast('親機に接続できません。親機と同じWi-Fiにつないでから、もう一度お試しください。', { error: true });
+  };
+}
+async function toggleOffline() {
+  const st = S.store;
+  if (offline.enabledFor(S.user.username)) {
+    if (st.outbox.size || st.conflicts.length) return toast('未送信・確認待ちの変更があるため、オフにできません。先に親機に送ってください。', { error: true });
+    if (!(await confirmDialog('オフライン利用をオフにする', 'この端末に保存したデータを消します。電波がない場所ではアプリが開けなくなります。', { ok: 'オフにする', danger: true }))) return;
+    await offline.disable();
+    st.offlineCapable = false; st.persist = null;
+    return toast('オフライン利用をオフにしました（この端末のデータを消しました）');
+  }
+  if (st.offlineMode) return toast('親機につながっているときにオンにしてください', { error: true });
+  const body = h(`<div class="stack"><p class="small" style="margin:0">この端末に利用者の情報を含むデータを保存し、電波がない場所でも開けるようにします。<b>端末の画面ロック（パスコード）を必ず設定してください。</b>共用の端末ではオンにしないでください。</p>
+    <label class="field"><span>確認のため、いまのパスワードを入力</span><input type="password" name="p" autocomplete="current-password"></label>
+    <p class="small muted" style="margin:0">電波がない場所でアプリを開くときは、このパスワードで本人確認します。</p></div>`);
+  openDialog({ title: 'この端末でオフラインでも使う', body, actions: [{ label: 'キャンセル' }, { label: 'オンにする', primary: true, onClick: async () => {
+    const pw = $('[name=p]', body).value;
+    try {
+      await backend.login(S.user.username, pw); // パスワードの確認（新しいログインになる）
+      await offline.enable(S.user, pw);
+      attachOffline(st);
+      await offline.saveQueue(st);
+      await offline.saveSnapshot(st);
+      toast('オンにしました。この端末は電波がなくても開けます');
+    } catch (e) { showError(e); return false; }
+  } }] });
+}
 
 function buildShell() {
   const app = h(`<div id="app">
@@ -160,13 +349,19 @@ function buildShell() {
   renderSaveState();
 }
 function renderBrand() { const b = $('#top .brand'); if (b) b.textContent = S.store.settings().officeName || '訪問シフト調整'; }
+let lastToastStatus = '';
 function renderSaveState() {
   const el = $('#savestate'); if (!el) return;
   const s = S.store.status;
   el.className = s;
-  el.textContent = { idle: '保存済み', saved: '保存済み', saving: '保存中…', error: '保存されていません', offline: '未接続・保存不可' }[s] || s;
+  const offTxt = S.store.offlineCapable ? 'オフライン' : '未接続・保存不可';
+  el.textContent = { idle: '保存済み', saved: '保存済み', saving: '保存中…', error: '保存されていません', offline: offTxt, pending: `未送信 ${S.store.outbox.size}件`, conflict: `要確認 ${S.store.conflicts.length}件` }[s] || s;
   el.title = S.store.statusMsg || '';
-  if ((s === 'error' || s === 'offline') && S.store.statusMsg) toast(S.store.statusMsg, { error: true });
+  el.style.cursor = s === 'pending' || s === 'conflict' ? 'pointer' : '';
+  el.onclick = s === 'conflict' ? showConflicts : s === 'pending' ? showQueue : null;
+  if (s === 'error' || (s === 'offline' && !S.store.offlineCapable)) { if (S.store.statusMsg) toast(S.store.statusMsg, { error: true }); }
+  else if (lastToastStatus !== s && (s === 'offline' || s === 'pending') && S.store.statusMsg) toast(S.store.statusMsg);
+  lastToastStatus = s;
 }
 function openMenu() {
   const body = h(`<div class="list"></div>`);
@@ -177,8 +372,23 @@ function openMenu() {
   }
   body.appendChild(h(`<div class="item small muted">ログイン中：${esc(S.user.name)}（${{ admin: '管理者', editor: '編集者', viewer: '閲覧者' }[S.user.role]}）</div>`));
   if (!S.demo) {
+    if (offline.supported()) {
+      const on = offline.enabledFor(S.user.username);
+      const of = h(`<a class="item" href="#"><span style="width:24px">📶</span><span class="grow">この端末でオフラインでも使う<div class="small muted">${on ? 'オン（電波がなくても開けます）' : 'オフ'}</div></span></a>`);
+      of.onclick = (e) => { e.preventDefault(); toggleOffline(); };
+      body.appendChild(of);
+    } else {
+      body.appendChild(h(`<a class="item" href="/phone.html"><span style="width:24px">📶</span><span class="grow">外出先でも使う（スマホの準備）<div class="small muted">スマホ用のアドレス（https）で開くと使えます</div></span></a>`));
+    }
     const lo = h(`<a class="item" href="#"><span style="width:24px">⎋</span><span class="grow">ログアウト</span></a>`);
-    lo.onclick = async (e) => { e.preventDefault(); await backend.logout(); location.hash = ''; location.reload(); };
+    lo.onclick = async (e) => {
+      e.preventDefault();
+      const st = S.store; const n = st.outbox.size + st.conflicts.length;
+      if (n && !(await confirmDialog('未送信の変更があります', `未送信・確認待ちの変更が ${n} 件あります。ログアウトすると、これらはこの端末から消え、親機には届きません。`, { ok: '消してログアウト', danger: true }))) return;
+      if (offline.config() && !n && !(await confirmDialog('ログアウト', 'ログアウトすると、オフライン用にこの端末に保存したデータも消えます。', { ok: 'ログアウト' }))) return;
+      await offline.disable();
+      await backend.logout(); location.hash = ''; location.reload();
+    };
     body.appendChild(lo);
   }
   const d = openDialog({ title: 'メニュー', body });
@@ -229,8 +439,29 @@ function setupIdleLogout(min) {
   let last = Date.now();
   ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach((ev) => window.addEventListener(ev, () => { last = Date.now(); }, { passive: true }));
   setInterval(async () => {
-    if (Date.now() - last > min * 60000) { await backend.logout(); showLogin('一定時間操作がなかったため、自動的にログアウトしました。'); last = Date.now() + 1e12; }
+    if (Date.now() - last <= min * 60000) return;
+    last = Date.now() + 1e12;
+    if (S.store.offlineMode && S.store.offlineCapable) return lockOffline(() => { last = Date.now(); });
+    await backend.logout();
+    handleAuth(new AuthError(''));
   }, 30000);
+}
+// 電波がない間の自動ロック（端末内のパスワード確認で解除。データは消さない）
+function lockOffline(onUnlock) {
+  const cfg = offline.config();
+  const el = h(`<div class="overlay" style="z-index:9999;background:var(--bg,#fff)"><div class="login"><div class="card stack">
+    <h2>ロック中</h2><p class="small" style="margin:0">一定時間操作がなかったため、画面をロックしました。</p>
+    <div class="small">ユーザー：<b>${esc(cfg?.name || '')}</b></div>
+    <label class="field"><span>パスワード</span><input type="password" name="p" autocomplete="current-password"></label>
+    <button class="btn primary" style="width:100%">解除</button></div></div></div>`);
+  document.body.appendChild(el);
+  $('#app')?.setAttribute('aria-hidden', 'true');
+  const go = async () => {
+    if (!(await offline.verify($('[name=p]', el).value).catch(() => false))) return toast('パスワードが違います', { error: true });
+    el.remove(); $('#app')?.removeAttribute('aria-hidden'); onUnlock();
+  };
+  $('button', el).onclick = go;
+  $('[name=p]', el).onkeydown = (e) => { if (e.key === 'Enter') go(); };
 }
 function setupShortcuts() {
   window.addEventListener('keydown', (e) => {

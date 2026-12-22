@@ -17,6 +17,10 @@ const IDLE_MIN = Number(process.env.IDLE_MINUTES || 30);           // 自動ロ�
 const SESSION_MAX_H = Number(process.env.SESSION_MAX_HOURS || 12);  // セッション最長（時間）
 const SECURE_COOKIE = process.env.SECURE_COOKIE === '1' || !!process.env.TLS_CERT;
 const BACKUP_KEEP = Number(process.env.BACKUP_KEEP || 30);
+// スマホ用の HTTPS（このPCで作る証明書を使う）。LOCAL_HTTPS=0 で無効。TLS_CERT 指定時は使わない。
+const HTTPS_PORT = Number(process.env.HTTPS_PORT || 8443);
+const LOCAL_HTTPS = process.env.LOCAL_HTTPS !== '0' && !process.env.TLS_CERT;
+let localTls = null; // { caCert, names, ... }
 
 const COLLECTIONS = new Set(['clients', 'staff', 'rules', 'visits', 'events', 'memos', 'days', 'settings']);
 const ROLES = new Set(['admin', 'editor', 'viewer']);
@@ -135,8 +139,9 @@ function parseCookies(req) {
   });
   return out;
 }
-function cookieStr(name, value, maxAge) {
-  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict${SECURE_COOKIE ? '; Secure' : ''}${maxAge != null ? `; Max-Age=${maxAge}` : ''}`;
+function cookieStr(req, name, value, maxAge) {
+  const secure = SECURE_COOKIE || !!req.socket.encrypted;
+  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}${maxAge != null ? `; Max-Age=${maxAge}` : ''}`;
 }
 function createSession(userId) {
   const token = crypto.randomBytes(32).toString('hex');
@@ -372,7 +377,7 @@ async function handleApi(req, res, url) {
       .run(username, String(b.name || username).slice(0, 50), 'admin', salt, hash, nowIso());
     audit(username, ip, 'setup', '初期管理者作成');
     const s = createSession(Number(info.lastInsertRowid));
-    return send(res, 200, { ok: true, csrf: s.csrf, user: { username, name: b.name || username, role: 'admin' } }, { 'Set-Cookie': cookieStr('sid', s.token) });
+    return send(res, 200, { ok: true, csrf: s.csrf, user: { username, name: b.name || username, role: 'admin' } }, { 'Set-Cookie': cookieStr(req, 'sid', s.token) });
   }
   if (p === '/api/login' && method === 'POST') {
     const b = await readBody(req, 10000);
@@ -388,11 +393,11 @@ async function handleApi(req, res, url) {
     failMap.delete(key);
     const s = createSession(u.id);
     audit(u.username, ip, 'login');
-    return send(res, 200, { ok: true, csrf: s.csrf, user: { username: u.username, name: u.name, role: u.role } }, { 'Set-Cookie': cookieStr('sid', s.token) });
+    return send(res, 200, { ok: true, csrf: s.csrf, user: { username: u.username, name: u.name, role: u.role } }, { 'Set-Cookie': cookieStr(req, 'sid', s.token) });
   }
   if (p === '/api/logout' && method === 'POST') {
     if (sess) { db.prepare('DELETE FROM sessions WHERE token_hash=?').run(sess.tokenHash); audit(sess.user.username, ip, 'logout'); }
-    return send(res, 200, { ok: true }, { 'Set-Cookie': cookieStr('sid', '', 0) });
+    return send(res, 200, { ok: true }, { 'Set-Cookie': cookieStr(req, 'sid', '', 0) });
   }
   if (p === '/api/me' && method === 'GET') {
     requireAuth(sess);
@@ -526,7 +531,12 @@ async function handleApi(req, res, url) {
 async function handler(req, res) {
   try {
     const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/api/phone-info' && req.method === 'GET') return send(res, 200, phoneInfo(req));
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
+    // スマホに入れる証明書（公開してよい CA 証明書のみ。秘密鍵は渡さない）
+    if (url.pathname === '/ca.crt' && localTls) {
+      return send(res, 200, Buffer.from(localTls.caCert), { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Disposition': 'attachment; filename="houmon-shift-ca.crt"', 'Cache-Control': 'no-cache' });
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method Not Allowed');
     return serveStatic(req, res, url.pathname);
   } catch (e) {
@@ -536,6 +546,23 @@ async function handler(req, res) {
   }
 }
 
+function caFingerprint() {
+  try { return new crypto.X509Certificate(localTls.caCert).fingerprint256; } catch { return ''; }
+}
+// スマホの準備ページ用の情報（アドレスとポートのみ。個人情報は含まない）
+function phoneInfo(req) {
+  if (!localTls) return { https: false };
+  const host = (req.headers.host || '').replace(/:\d+$/, '');
+  const ips = localTls.names.ip.filter((ip) => ip !== '127.0.0.1');
+  const best = ips.includes(host) ? host : ips[0] || host || 'localhost';
+  return { https: true, port: HTTPS_PORT, url: `https://${best}:${HTTPS_PORT}/`, urls: ips.map((ip) => `https://${ip}:${HTTPS_PORT}/`), fingerprint: caFingerprint() };
+}
+
+function setupLocalTls() {
+  try { localTls = require('./tls.js').ensureLocalTls(DATA_DIR); return localTls; }
+  catch (e) { console.error('HTTPS 証明書を準備できませんでした（スマホのオフライン利用は使えません）:', e.message); return null; }
+}
+
 function start() {
   let server;
   if (process.env.TLS_CERT && process.env.TLS_KEY) {
@@ -543,15 +570,34 @@ function start() {
   } else {
     server = http.createServer(handler);
   }
+  let httpsServer = null;
+  if (LOCAL_HTTPS && setupLocalTls()) {
+    httpsServer = https.createServer({ key: localTls.key, cert: localTls.cert }, handler);
+    httpsServer.on('error', (e) => console.error(`スマホ用 HTTPS（ポート ${HTTPS_PORT}）を開始できませんでした:`, e.message));
+    httpsServer.listen(HTTPS_PORT, HOST);
+    // アドレス変更・期限切れに備えて、1時間ごとに証明書を確認して入れ替える
+    setInterval(() => {
+      try {
+        const t = require('./tls.js').ensureLocalTls(DATA_DIR);
+        localTls = t;
+        if (t.renewed) httpsServer.setSecureContext({ key: t.key, cert: t.cert });
+      } catch (e) { console.error('証明書の更新に失敗しました', e.message); }
+    }, 3600000).unref();
+  }
   server.listen(PORT, HOST, () => {
     const proto = process.env.TLS_CERT ? 'https' : 'http';
     console.log(`訪問シフト調整アプリ: ${proto}://localhost:${PORT}/  (data: ${DATA_DIR})`);
     if (HOST === '0.0.0.0' || HOST === '::') {
-      const addrs = Object.values(require('node:os').networkInterfaces()).flat()
-        .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => `${proto}://${a.address}:${PORT}/`);
-      if (addrs.length) console.log(`同じWi-Fiのスマホ・他のPCからは: ${addrs.join('  または  ')}`);
+      const lan = Object.values(require('node:os').networkInterfaces()).flat().filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => a.address);
+      if (lan.length) {
+        console.log(`同じWi-Fiのスマホ・他のPCからは: ${lan.map((a) => `${proto}://${a}:${PORT}/`).join('  または  ')}`);
+        if (httpsServer) console.log(`スマホを電波なしでも使えるようにするには、スマホで ${lan.map((a) => `http://${a}:${PORT}/phone.html`).join('  または  ')} を開いてください`);
+      }
     }
   });
+  server.httpsServer = httpsServer;
+  const origClose = server.close.bind(server);
+  server.close = (cb) => { if (httpsServer) httpsServer.close(); return origClose(cb); };
   // 起動時と24時間ごとの自動バックアップ
   try { if (userCount() > 0) writeBackupFile('auto'); } catch (e) { console.error('backup failed', e); }
   setInterval(() => { try { writeBackupFile('auto'); } catch (e) { console.error('backup failed', e); } }, 24 * 3600000).unref();
