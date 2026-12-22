@@ -544,7 +544,13 @@ function start() {
     server = http.createServer(handler);
   }
   server.listen(PORT, HOST, () => {
-    console.log(`訪問シフト調整アプリ: ${process.env.TLS_CERT ? 'https' : 'http'}://localhost:${PORT}/  (data: ${DATA_DIR})`);
+    const proto = process.env.TLS_CERT ? 'https' : 'http';
+    console.log(`訪問シフト調整アプリ: ${proto}://localhost:${PORT}/  (data: ${DATA_DIR})`);
+    if (HOST === '0.0.0.0' || HOST === '::') {
+      const addrs = Object.values(require('node:os').networkInterfaces()).flat()
+        .filter((a) => a && a.family === 'IPv4' && !a.internal).map((a) => `${proto}://${a.address}:${PORT}/`);
+      if (addrs.length) console.log(`同じWi-Fiのスマホ・他のPCからは: ${addrs.join('  または  ')}`);
+    }
   });
   // 起動時と24時間ごとの自動バックアップ
   try { if (userCount() > 0) writeBackupFile('auto'); } catch (e) { console.error('backup failed', e); }
