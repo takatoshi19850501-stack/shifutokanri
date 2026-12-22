@@ -72,23 +72,30 @@ function backupCurrent() {
 
 async function main() {
   log('訪問シフト調整アプリの更新を確認しています…');
+  if (fs.existsSync(path.join(ROOT, '.git')) && !process.argv.includes('--force')) {
+    fail('このフォルダは Git で管理されています（開発用）。git pull で更新してください。');
+  }
   const ports = [Number(process.env.PORT || 8080), Number(process.env.HTTPS_PORT || 8443)];
   for (const p of ports) {
     if (await portInUse(p)) fail('アプリが起動したままです。先にアプリの黒い画面を閉じてから、もう一度更新してください。');
   }
 
-  let sha;
-  try { sha = await latestSha(); } catch (e) { fail(`${e.message}\nインターネットにつながっているか確認してください。`); }
   const current = fs.existsSync(VERSION_FILE) ? fs.readFileSync(VERSION_FILE, 'utf8').trim() : '';
-  if (current === sha) { log('\nすでに最新版です。更新の必要はありません。'); return; }
-
-  log('新しい版があります。ダウンロードしています…');
-  let zipBuf;
-  try { zipBuf = await download(); } catch (e) { fail(`${e.message}\nインターネットにつながっているか確認してください。`); }
+  // 版の確認（GitHub の混雑などで確認できないときは、ダウンロードした中身に書かれた版で判断する）
+  let sha = null;
+  try { sha = await latestSha(); } catch { sha = null; }
+  if (sha && current === sha) { log('\nすでに最新版です。更新の必要はありません。'); return; }
 
   let JSZip;
   try { JSZip = require('jszip'); } catch { fail('更新に必要な部品が見つかりません。start-windows.bat（Mac は start-mac.command）で一度起動してから、もう一度お試しください。'); }
+  log('最新版をダウンロードしています…');
+  let zipBuf;
+  try { zipBuf = await download(); } catch (e) { fail(`${e.message}\nインターネットにつながっているか確認してください。`); }
   const zip = await JSZip.loadAsync(zipBuf);
+  const zipSha = /^[0-9a-f]{40}$/.test(String(zip.comment || '').trim()) ? String(zip.comment).trim() : null;
+  sha = zipSha || sha || 'unknown-' + Date.now();
+  if (current === sha) { log('\nすでに最新版です。更新の必要はありません。'); return; }
+  log('新しい版があります。入れ替えます…');
   const files = new Map(); // rel -> zip entry
   for (const [name, entry] of Object.entries(zip.files)) {
     if (entry.dir) continue;
