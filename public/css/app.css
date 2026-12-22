@@ -88,15 +88,16 @@ label.field input:not([type=checkbox]):not([type=radio]), label.field select, la
 #bottomnav { display: none; }
 
 @media (max-width: 899px) {
-  #app { grid-template-columns: 1fr; grid-template-rows: var(--top-h) 1fr var(--nav-h); }
+  #app { grid-template-columns: 1fr; grid-template-rows: minmax(var(--top-h), auto) minmax(0, 1fr) auto; }
   #nav { display: none; }
   #main { grid-column: 1; }
-  #bottomnav { display: flex; grid-column: 1; background: #fff; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-  #bottomnav a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); text-decoration: none; position: relative; }
+  #bottomnav { display: flex; grid-column: 1; background: #fff; border-top: 1px solid var(--line); min-height: var(--nav-h); padding-bottom: env(safe-area-inset-bottom); }
+  #bottomnav a { flex: 1 1 0; min-width: 0; min-height: var(--nav-h); padding: 6px 2px; gap: 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; line-height: 1.2; color: var(--muted); text-decoration: none; position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #bottomnav a .ico { font-size: 20px; line-height: 1.1; }
+  #bottomnav a .lbl { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   #bottomnav a.on { color: var(--accent); font-weight: 700; }
   #bottomnav a .count { position: absolute; top: 4px; right: 18%; }
-  #fab { bottom: calc(var(--nav-h) + 14px + env(safe-area-inset-bottom)); }
+  #fab { bottom: calc(var(--bn-h, calc(var(--nav-h) + env(safe-area-inset-bottom))) + 16px); }
   .page { padding: 12px; }
   #top .brand { max-width: 140px; font-size: 14px; }
   .hide-sm { display: none !important; }

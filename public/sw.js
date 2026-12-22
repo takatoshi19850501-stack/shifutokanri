@@ -1,6 +1,6 @@
 // アプリの画面（HTML・JS・CSS）だけをこの端末に保存し、電波がなくても開けるようにする。
 // 利用者データ・API（/api/）はここではキャッシュしない（オフライン利用をオンにした端末だけ、アプリ側で保存する）。
-const CACHE = 'houmon-shift-v2';
+const CACHE = 'houmon-shift-v3';
 const ASSETS = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'vendor/exceljs.min.js',
   'js/app.js', 'js/util.js', 'js/store.js', 'js/offline.js', 'js/logic.js', 'js/ui.js', 'js/demo.js', 'js/actions.js',
   'js/views/shift.js', 'js/views/masters.js', 'js/views/base.js', 'js/views/events.js', 'js/views/quick.js', 'js/views/todo.js', 'js/views/print.js', 'js/views/settings.js',

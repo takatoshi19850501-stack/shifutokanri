@@ -10,8 +10,8 @@ import { seedDemo } from './demo.js';
 const VIEWS = {
   shift: { label: 'シフト', ico: '🗓', mod: () => import('./views/shift.js') },
   base: { label: '基本シフト', ico: '🔁', mod: () => import('./views/base.js') },
-  quick: { label: 'クイック登録', ico: '✚', mod: () => import('./views/quick.js') },
-  todo: { label: '未調整リスト', ico: '⚠', mod: () => import('./views/todo.js') },
+  quick: { label: 'クイック登録', short: '登録', ico: '✚', mod: () => import('./views/quick.js') },
+  todo: { label: '未調整リスト', short: '未調整', ico: '⚠', mod: () => import('./views/todo.js') },
   events: { label: 'イベント', ico: '📅', mod: () => import('./views/events.js') },
   clients: { label: '利用者', ico: '👤', mod: () => import('./views/masters.js'), fn: 'renderClients' },
   staff: { label: 'スタッフ', ico: '🧑‍⚕️', mod: () => import('./views/masters.js'), fn: 'renderStaff' },
@@ -333,8 +333,10 @@ function buildShell() {
   const nav = $('#nav');
   for (const [k, v] of Object.entries(VIEWS)) if (!v.hidden) nav.appendChild(h(`<a href="#/${k}" data-r="${k}"><span class="ico">${v.ico}</span>${v.label}<span class="count"></span></a>`));
   const bn = $('#bottomnav');
-  for (const k of BOTTOM) { const v = VIEWS[k]; bn.appendChild(h(`<a href="#/${k}" data-r="${k}"><span class="ico">${v.ico}</span>${v.label}<span class="count"></span></a>`)); }
+  for (const k of BOTTOM) { const v = VIEWS[k]; bn.appendChild(h(`<a href="#/${k}" data-r="${k}"><span class="ico">${v.ico}</span><span class="lbl">${v.short || v.label}</span><span class="count"></span></a>`)); }
   $('a[data-r=more]', bn).onclick = (e) => { e.preventDefault(); openMenu(); };
+  // 下のメニューの実際の高さ（文字サイズ設定・ジェスチャー領域で変わる）に合わせて＋ボタンの位置を決める
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => document.documentElement.style.setProperty('--bn-h', bn.offsetHeight + 'px')).observe(bn);
   $('#menuBtn').onclick = openMenu;
   $('#userBtn').onclick = openMenu;
   $('#undoBtn').onclick = () => S.store.undo().then((ok) => toast(ok ? '元に戻しました' : '元に戻せる操作はありません')).catch(showError);
